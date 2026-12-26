@@ -133,11 +133,31 @@ let incPend=true;
 let incComp=false;
 function save(d){if(d!==false)S.dirty=true;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Não foi possível salvar os dados neste aparelho.')}}
 
-function lancs(m,tipo){return S.lancamentos.filter(l=>l.mes===m&&l.tipo===tipo).sort((a,b)=>(a.data||'').localeCompare(b.data||''))}
+function efMes(l){return l.tipo==='despesa'?((l.pago||vencDe(l)||l.data||'').slice(0,7)||l.mes):l.mes}
+function lancs(m,tipo){return S.lancamentos.filter(l=>l.tipo===tipo&&efMes(l)===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''))}
 function vencDe(l){return l.venc||l.data||''}
-function deb(l){return vencDe(l)<=hojeStr()}
+function deb(l){return !!l.pago||vencDe(l)<=hojeStr()}
+function pagarL(id){
+  const l=S.lancamentos.find(x=>x.id===id);if(!l)return;
+  form('Marcar como paga - '+l.desc,[{k:'pago',l:'Data do pagamento',t:'date',v:hojeStr()}],o=>{
+    if(!o.pago){alert('Informe a data do pagamento.');return false}
+    if(o.pago>hojeStr()){alert('A data do pagamento não pode ser futura.');return false}
+    const em=o.pago.slice(0,7);
+    l.pago=o.pago;save();render();
+    if(em!==S.mes)alert('Esta despesa passa a contar no saldo de '+labelMes(em)+', mês da data do pagamento.');
+  },'Vencimento: '+dFull(vencDe(l))+'. A despesa passa a contar no saldo do mês da data do pagamento.');
+}
+function desfazPagoL(id){
+  const l=S.lancamentos.find(x=>x.id===id);if(!l)return;
+  if(!confirm('Voltar esta despesa para "não paga"?'))return;
+  delete l.pago;save();render();
+}
+function btnPago(l){
+  if(l.tipo!=='despesa')return '';
+  return l.pago?'<button class="btn ghost sm" onclick="desfazPagoL(\''+l.id+'\')">Desfazer pgto</button>':'<button class="btn sm" onclick="pagarL(\''+l.id+'\')">Marcar paga</button>';
+}
 function dias(d){const a=d.split('-').map(Number),h=hojeStr().split('-').map(Number);return Math.round((new Date(a[0],a[1]-1,a[2])-new Date(h[0],h[1]-1,h[2]))/864e5)}
-function proximas(){return S.lancamentos.filter(l=>{if(l.tipo!=='despesa'||!vencDe(l))return false;const n=dias(vencDe(l));return n>=0&&n<=5}).sort((a,b)=>vencDe(a).localeCompare(vencDe(b)))}
+function proximas(){return S.lancamentos.filter(l=>{if(l.tipo!=='despesa'||l.pago||!vencDe(l))return false;const n=dias(vencDe(l));return n>=0&&n<=5}).sort((a,b)=>vencDe(a).localeCompare(vencDe(b)))}
 function avisosHtml(){
   const L=proximas();if(!L.length)return '';
   return '<div class="ban av noprint"><b>⚠️ Contas vencendo em até 5 dias</b>'+L.map(l=>{const n=dias(vencDe(l));return '<div>• '+esc(l.desc)+' - '+fmt(l.valor)+' - '+(n===0?'vence hoje':n===1?'vence amanhã':'vence em '+n+' dias')+' ('+dBR(vencDe(l))+')</div>'}).join('')+'<div><button class="btn sm" onclick="verAviso()">Ver lançamentos</button></div></div>';
@@ -145,7 +165,8 @@ function avisosHtml(){
 function verAviso(){const L=proximas();if(L.length){S.mes=L[0].mes;save(false)}go('lanc')}
 function stDesp(l){
   if(l.tipo!=='despesa')return '';
-  if(deb(l))return '<span class="tag g">debitada</span>';
+  if(l.pago)return '<span class="tag g">'+(l.pago<vencDe(l)?'paga antecipada em ':'paga em ')+dBR(l.pago)+'</span>';
+  if(deb(l))return '<span class="tag g">vencida</span>';
   const n=dias(vencDe(l));
   return '<span class="tag">'+(n===1?'vence amanhã':'vence em '+n+' dias')+'</span>';
 }
@@ -184,7 +205,7 @@ function texto(){
   if(rs.length){L.push('');L.push('*Outras receitas*');rs.forEach(l=>L.push('• '+l.desc+': '+fmt(l.valor)+' ('+dBR(l.data)+')'))}
   L.push('');L.push('*Despesas do mês*');
   if(ds.length){
-    ds.forEach(l=>L.push('• '+l.desc+': '+fmt(l.valor)+' - venc. '+dBR(vencDe(l))+' - '+(deb(l)?'debitada':'a vencer')+(l.quem?' - reg. por '+quemTxt(l.quem):'')+(l.foto&&FOT[l.foto]?' 📷':'')));
+    ds.forEach(l=>L.push('• '+l.desc+': '+fmt(l.valor)+' - venc. '+dBR(vencDe(l))+' - '+(l.pago?'paga em '+dBR(l.pago):deb(l)?'vencida':'a vencer')+(l.quem?' - reg. por '+quemTxt(l.quem):'')+(l.foto&&FOT[l.foto]?' 📷':'')));
     L.push('*Total das despesas: '+fmt(r.total)+'*');
     if(fotosMes().length)L.push('📷 = foto da conta enviada em seguida');
   }else L.push('Nenhuma despesa lançada neste mês.');
@@ -468,7 +489,7 @@ function fixasHtml(){
   if(!fx.length)return '';
   return '<div class="card"><h2>Despesas fixas de '+labelMes(m)+'</h2>'+fx.map(f=>{
     const l=S.lancamentos.find(x=>x.mes===m&&x.fixa===f.id);
-    return '<div class="item"><div><b>'+esc(f.nome)+'</b><small>'+(l?'Lançada em '+dBR(l.data)+' · venc. '+dBR(vencDe(l)):(+f.valor>0?'Valor fixo '+fmt(f.valor):'Informe o valor quando a conta chegar')+' · vence '+dBR(vencPad(f,m)))+'</small></div><div style="text-align:right">'+(l?'<b class="no">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'</div>':'<button class="btn sm" onclick="lancFixa(\''+f.id+'\')">'+(+f.valor>0?'Lançar '+fmt(f.valor):'Informar valor')+'</button>')+'</div></div>';
+    return '<div class="item"><div><b>'+esc(f.nome)+'</b><small>'+(l?'Lançada em '+dBR(l.data)+' · venc. '+dBR(vencDe(l)):(+f.valor>0?'Valor fixo '+fmt(f.valor):'Informe o valor quando a conta chegar')+' · vence '+dBR(vencPad(f,m)))+'</small></div><div style="text-align:right">'+(l?'<b class="no">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+btnPago(l)+'</div>':'<button class="btn sm" onclick="lancFixa(\''+f.id+'\')">'+(+f.valor>0?'Lançar '+fmt(f.valor):'Informar valor')+'</button>')+'</div></div>';
   }).join('')+'</div>';
 }
 function lancFixa(id){
@@ -499,14 +520,14 @@ function lancFixaOld(id){
 }
 function lanc(){return fixasHtml()+lanc1()}
 function lanc1(){
-  const m=S.mes,all=S.lancamentos.filter(l=>l.mes===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''));
+  const m=S.mes,all=S.lancamentos.filter(l=>l.mes===m||efMes(l)===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''));
   return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addL(\'despesa\')">+ Despesa</button><button class="btn ghost" onclick="addL(\'receita\')">+ Outra receita</button></div>'
-   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat&&l.cat!==l.desc?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa · venc. '+dBR(vencDe(l)):'receita')+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small>'+stDesp(l)+'</div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
+   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat&&l.cat!==l.desc?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa · venc. '+dBR(vencDe(l)):'receita')+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small>'+stDesp(l)+(l.tipo==='despesa'&&efMes(l)!==m?' <span class="tag">conta em '+MESES[+efMes(l).slice(5,7)-1]+'</span>':'')+'</div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+btnPago(l)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
 }
 function lanc0(){
   const m=S.mes,all=S.lancamentos.filter(l=>l.mes===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''));
   return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addL(\'despesa\')">+ Despesa</button><button class="btn ghost" onclick="addL(\'receita\')">+ Outra receita</button></div>'
-   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa':'receita')+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small></div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
+   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa':'receita')+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small></div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+btnPago(l)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
 }
 function unidades(){
   return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addU()">+ Unidade</button><button class="btn ghost" onclick="addLote()">+ Várias de uma vez</button></div>'
@@ -669,7 +690,7 @@ function markBk(){S.bkpAt=new Date().toISOString();S.dirty=false;save(false);ren
 function nav(n){S.mes=addMes(S.mes,n);save(false);render()}
 function go(t){tab=t;render();window.scrollTo(0,0)}
 function render(){
-  $('#nome').textContent=S.cond.nome+' · v7';
+  $('#nome').textContent=S.cond.nome+' · v9';
   try{$('#av').innerHTML=avisosHtml()}catch(e){$('#av').innerHTML=''}
   $('#mesLabel').textContent=labelMes(S.mes);
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
