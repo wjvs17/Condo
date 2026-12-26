@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Condo">
+<title>Condo - Prestação de Contas</title>
+<style>
+:root{--p:#0f766e;--bg:#f3f5f7;--t:#1f2937;--m:#6b7280;--r:#b91c1c;--g:#15803d;--b:#e5e7eb}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--t);-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:5;background:var(--p);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px}
+header h1{font-size:15px;margin:0 0 6px;font-weight:600;opacity:.9}
+.mes{display:flex;align-items:center;justify-content:space-between}
+.mes b{font-size:20px}
+.mes button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:10px;width:44px;height:40px;font-size:20px}
+main{padding:12px 12px 110px;max-width:720px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--b);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;background:none;padding:8px 2px;font-size:11px;color:var(--m)}
+nav button span{display:block;font-size:20px}
+nav button.on{color:var(--p);font-weight:700}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.card h2{font-size:15px;margin:0 0 8px}
+.kv{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f1f1f1}
+.kv:last-child{border:0}
+.big{font-size:22px;font-weight:700}
+.btn{background:var(--p);color:#fff;border:0;border-radius:10px;padding:11px 14px;font-size:15px;font-weight:600}
+.btn.ghost{background:#e5e7eb;color:var(--t)}
+.btn.red{background:var(--r)}
+.btn.wa{background:#16a34a}
+.btn.sm{padding:7px 10px;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #f1f1f1}
+.item:last-child{border:0}
+.item small{color:var(--m);display:block}
+.ok{color:var(--g)}
+.no{color:var(--r)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#fef3c7;color:#92400e}
+.hint{font-size:13px;color:var(--m)}
+pre{white-space:pre-wrap;word-break:break-word;background:#f8fafc;border:1px solid var(--b);border-radius:10px;padding:10px;font:13px/1.45 ui-monospace,Menlo,monospace;margin:0}
+dialog{border:0;border-radius:16px;padding:16px;width:min(92vw,420px)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h3{margin:0 0 4px}
+dialog label{display:block;font-size:13px;color:var(--m);margin:10px 0 0}
+dialog input,dialog select{width:100%;font-size:16px;padding:10px;border:1px solid #d1d5db;border-radius:10px;margin-top:4px;background:#fff}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:99px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+#toast.on{opacity:.92}
+.printonly{display:none}
+@media print{
+ nav,.noprint,.mes button{display:none!important}
+ .printonly{display:block}
+ header{position:static;background:none;color:#000;padding:0}
+ body{background:#fff}
+ .card{box-shadow:none;border:1px solid #ccc;break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="nome">Condomínio</h1>
+  <div class="mes"><button onclick="nav(-1)" aria-label="Mês anterior">‹</button><b id="mesLabel"></b><button onclick="nav(1)" aria-label="Próximo mês">›</button></div>
+</header>
+<main id="view"></main>
+<nav>
+  <button data-t="resumo" onclick="go('resumo')"><span>📊</span>Resumo</button>
+  <button data-t="pagamentos" onclick="go('pagamentos')"><span>💰</span>Taxas</button>
+  <button data-t="lanc" onclick="go('lanc')"><span>🧾</span>Lançamentos</button>
+  <button data-t="unidades" onclick="go('unidades')"><span>🏢</span>Unidades</button>
+  <button data-t="config" onclick="go('config')"><span>⚙️</span>Config.</button>
+</nav>
+<dialog id="dlg"></dialog>
+<datalist id="cats"><option value="Água"><option value="Luz"><option value="Limpeza"><option value="Manutenção"><option value="Portaria"><option value="Administração"><option value="Jardinagem"><option value="Elevador"><option value="Seguro"><option value="Material"><option value="Outros"></datalist>
+<div id="toast"></div>
+
+<script>
+const KEY='condo.v1';
+const $=s=>document.querySelector(s);
+const pad=n=>String(n).padStart(2,'0');
+const r2=v=>Math.round((+v||0)*100)/100;
+const fmt=v=>(+v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const MESES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+const sum=a=>r2(a.reduce((s,x)=>s+(+x.valor||0),0));
+function hojeStr(){const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function hojeMes(){return hojeStr().slice(0,7)}
+function addMes(m,n){const [y,mo]=m.split('-').map(Number);const d=new Date(y,mo-1+n,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)}
+function labelMes(m){return MESES[+m.slice(5,7)-1]+' de '+m.slice(0,4)}
+function dBR(d){return d?d.slice(8,10)+'/'+d.slice(5,7):''}
+function defData(m){return hojeMes()===m?hojeStr():m+'-10'}
+
+function load(){
+  try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.unidades&&s.cond)return s}catch(e){}
+  return {cond:{nome:'Meu Condomínio',saldoInicial:0,inicio:hojeMes(),pix:''},unidades:[],pagamentos:{},lancamentos:[],mes:hojeMes()};
+}
+let S=load();
+let tab='resumo';
+let incPend=false;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Não foi possível salvar os dados neste aparelho.')}}
+
+function lancs(m,tipo){return S.lancamentos.filter(l=>l.mes===m&&l.tipo===tipo).sort((a,b)=>(a.data||'').localeCompare(b.data||''))}
+function calc(m){
+  const pg=S.pagamentos[m]||{};
+  const pagas=S.unidades.filter(u=>pg[u.id]);
+  const pend=S.unidades.filter(u=>!pg[u.id]);
+  const taxas=r2(pagas.reduce((s,u)=>s+(+pg[u.id].valor||0),0));
+  const outras=sum(lancs(m,'receita'));
+  const desp=sum(lancs(m,'despesa'));
+  const esperado=r2(S.unidades.reduce((s,u)=>s+(+u.taxa||0),0));
+  return {pagas,pend,taxas,outras,desp,esperado};
+}
+function saldoAnt(m){
+  let s=+S.cond.saldoInicial||0,c=S.cond.inicio||m,g=0;
+  while(c<m&&g++<600){const r=calc(c);s+=r.taxas+r.outras-r.desp;c=addMes(c,1)}
+  return r2(s);
+}
+
+/* ---------- Texto para WhatsApp ---------- */
+function texto(){
+  const m=S.mes,r=calc(m),sa=saldoAnt(m),fim=r2(sa+r.taxas+r.outras-r.desp);
+  const ds=lancs(m,'despesa'),rs=lancs(m,'receita');
+  const L=[];
+  L.push('*PRESTAÇÃO DE CONTAS*');
+  L.push('*'+S.cond.nome+'* - '+labelMes(m));
+  L.push('');
+  L.push('Saldo anterior: '+fmt(sa));
+  L.push('(+) Taxas recebidas: '+fmt(r.taxas)+' ('+r.pagas.length+'/'+S.unidades.length+' unidades)');
+  if(r.outras)L.push('(+) Outras receitas: '+fmt(r.outras));
+  L.push('(-) Despesas: '+fmt(r.desp));
+  L.push('*Saldo final: '+fmt(fim)+'*');
+  if(rs.length){L.push('');L.push('*Outras receitas*');rs.forEach(l=>L.push('• '+l.desc+' - '+fmt(l.valor)+' ('+dBR(l.data)+')'))}
+  if(ds.length){
+    L.push('');L.push('*Despesas*');
+    ds.forEach(l=>L.push('• '+l.desc+(l.cat?' ['+l.cat+']':'')+' - '+fmt(l.valor)+' ('+dBR(l.data)+')'));
+    L.push('Total: '+fmt(r.desp));
+  }
+  if(incPend&&r.pend.length){L.push('');L.push('*Taxas em aberto ('+r.pend.length+'):* '+r.pend.map(u=>u.nome).join(', '))}
+  if(S.cond.pix){L.push('');L.push('Pix para pagamento da taxa: '+S.cond.pix)}
+  return L.join('\n');
+}
+function wpp(){window.open('https://wa.me/?text='+encodeURIComponent(texto()),'_blank')}
+async function shr(){
+  const t=texto();
+  if(navigator.share){try{await navigator.share({text:t});return}catch(e){if(e&&e.name==='AbortError')return}}
+  copiar();
+}
+async function copiar(){
+  const t=texto();
+  try{await navigator.clipboard.writeText(t);toast('Texto copiado')}
+  catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');toast('Texto copiado')}catch(x){alert(t)}a.remove()}
+}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),1800)}
+
+/* ---------- Formulário genérico ---------- */
+function form(title,fields,onOk,hint){
+  const d=$('#dlg');
+  d.innerHTML='<form id="f"><h3>'+esc(title)+'</h3>'+(hint?'<div class="hint">'+esc(hint)+'</div>':'')+fields.map(f=>{
+    if(f.t==='select')return '<label>'+esc(f.l)+'<select name="'+f.k+'">'+f.o.map(o=>'<option value="'+esc(o[0])+'"'+(o[0]==f.v?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select></label>';
+    const ex=(f.t==='number'?' step="0.01" inputmode="decimal"':'')+(f.list?' list="'+f.list+'"':'');
+    return '<label>'+esc(f.l)+'<input name="'+f.k+'" type="'+(f.t||'text')+'" value="'+esc(f.v==null?'':f.v)+'"'+ex+'></label>';
+  }).join('')+'<div class="row"><button type="button" class="btn ghost" id="cx">Cancelar</button><button class="btn" type="submit">Salvar</button></div></form>';
+  d.showModal();
+  $('#cx').onclick=()=>d.close();
+  $('#f').onsubmit=e=>{e.preventDefault();const o=Object.fromEntries(new FormData(e.target));if(onOk(o)!==false)d.close()};
+}
+const num=v=>r2(String(v).replace(',','.'));
+
+/* ---------- Telas ---------- */
+function resumo(){
+  const m=S.mes,r=calc(m),sa=saldoAnt(m),fim=r2(sa+r.taxas+r.outras-r.desp);
+  const ds=lancs(m,'despesa'),rs=lancs(m,'receita');
+  let h='';
+  if(!S.unidades.length)h+='<div class="card"><h2>Bem-vindo!</h2><p>Para começar: 1) em <b>Config.</b>, informe o nome do condomínio, o saldo inicial e o mês inicial; 2) em <b>Unidades</b>, cadastre os apartamentos; 3) em <b>Taxas</b> e <b>Lançamentos</b>, registre pagamentos e despesas.</p></div>';
+  h+='<div class="card"><h2>Prestação de contas - '+labelMes(m)+'</h2>'
+   +'<div class="kv"><span>Saldo anterior</span><b>'+fmt(sa)+'</b></div>'
+   +'<div class="kv"><span>(+) Taxas recebidas ('+r.pagas.length+'/'+S.unidades.length+')</span><b class="ok">'+fmt(r.taxas)+'</b></div>'
+   +(r.outras?'<div class="kv"><span>(+) Outras receitas</span><b class="ok">'+fmt(r.outras)+'</b></div>':'')
+   +'<div class="kv"><span>(-) Despesas</span><b class="no">'+fmt(r.desp)+'</b></div>'
+   +'<div class="kv"><span>Saldo final</span><span class="big">'+fmt(fim)+'</span></div></div>';
+  if(rs.length)h+='<div class="card"><h2>Outras receitas</h2>'+rs.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+'</small></div><b>'+fmt(l.valor)+'</b></div>').join('')+'</div>';
+  h+='<div class="card"><h2>Despesas</h2>'+(ds.length?ds.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+'</small></div><b>'+fmt(l.valor)+'</b></div>').join('')+'<div class="kv"><span>Total</span><b>'+fmt(r.desp)+'</b></div>':'<p class="hint">Nenhuma despesa lançada neste mês.</p>')+'</div>';
+  if(incPend&&r.pend.length)h+='<div class="card"><h2>Taxas em aberto ('+r.pend.length+')</h2><div>'+r.pend.map(u=>esc(u.nome)).join(', ')+'</div></div>';
+  h+='<div class="card noprint"><h2>Enviar para o grupo</h2>'
+   +'<label class="hint"><input type="checkbox" '+(incPend?'checked':'')+' onchange="incPend=this.checked;render()"> Incluir unidades com taxa em aberto (cuidado: expõe quem está devendo)</label>'
+   +'<pre style="margin-top:10px">'+esc(texto())+'</pre>'
+   +'<div class="row"><button class="btn wa" onclick="wpp()">Enviar no WhatsApp</button><button class="btn" onclick="shr()">Compartilhar</button><button class="btn ghost" onclick="copiar()">Copiar texto</button><button class="btn ghost" onclick="window.print()">PDF / Imprimir</button></div></div>';
+  return h;
+}
+function pagamentos(){
+  const m=S.mes,r=calc(m),pg=S.pagamentos[m]||{};
+  if(!S.unidades.length)return '<div class="card"><p>Cadastre as unidades primeiro (aba Unidades).</p></div>';
+  return '<div class="card"><h2>Taxas de '+labelMes(m)+'</h2>'
+   +'<div class="kv"><span>Esperado</span><b>'+fmt(r.esperado)+'</b></div>'
+   +'<div class="kv"><span>Recebido</span><b class="ok">'+fmt(r.taxas)+'</b></div>'
+   +'<div class="kv"><span>Em aberto ('+r.pend.length+')</span><b class="no">'+fmt(r2(r.esperado-r.taxas))+'</b></div></div>'
+   +'<div class="card">'+S.unidades.map(u=>{const p=pg[u.id];
+     return '<div class="item"><div><b>'+esc(u.nome)+'</b><small>'+esc(u.morador||'')+' · taxa '+fmt(u.taxa)+'</small>'
+     +(p?'<small class="ok">Pago '+fmt(p.valor)+' em '+dBR(p.data)+(+p.valor<+u.taxa?' <span class="tag">parcial</span>':'')+'</small>':'')+'</div>'
+     +'<div class="row" style="margin:0">'+(p?'<button class="btn ghost sm" onclick="editP(\''+u.id+'\')">Editar</button><button class="btn red sm" onclick="undoP(\''+u.id+'\')">Desfazer</button>':'<button class="btn sm" onclick="payP(\''+u.id+'\')">Marcar pago</button>')+'</div></div>';
+   }).join('')+'</div>';
+}
+function lanc(){
+  const m=S.mes,all=S.lancamentos.filter(l=>l.mes===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''));
+  return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addL(\'despesa\')">+ Despesa</button><button class="btn ghost" onclick="addL(\'receita\')">+ Outra receita</button></div>'
+   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa':'receita')+'</small></div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button><button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
+}
+function unidades(){
+  return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addU()">+ Unidade</button><button class="btn ghost" onclick="addLote()">+ Várias de uma vez</button></div>'
+   +'<div class="card"><h2>Unidades ('+S.unidades.length+')</h2>'+(S.unidades.length?S.unidades.map(u=>'<div class="item"><div><b>'+esc(u.nome)+'</b><small>'+esc(u.morador||'sem morador')+' · taxa '+fmt(u.taxa)+'</small></div><div class="row" style="margin:0"><button class="btn ghost sm" onclick="editU(\''+u.id+'\')">Editar</button><button class="btn red sm" onclick="delU(\''+u.id+'\')">Excluir</button></div></div>').join(''):'<p class="hint">Nenhuma unidade cadastrada.</p>')+'</div>';
+}
+function config(){
+  return '<div class="card"><h2>Dados do condomínio</h2>'
+   +'<div class="kv"><span>Nome</span><b>'+esc(S.cond.nome)+'</b></div>'
+   +'<div class="kv"><span>Mês inicial</span><b>'+labelMes(S.cond.inicio)+'</b></div>'
+   +'<div class="kv"><span>Saldo no início</span><b>'+fmt(S.cond.saldoInicial)+'</b></div>'
+   +'<div class="kv"><span>Pix</span><b>'+esc(S.cond.pix||'-')+'</b></div>'
+   +'<div class="row"><button class="btn" onclick="editC()">Editar</button></div>'
+   +'<p class="hint">O saldo anterior de cada mês é calculado a partir do saldo no mês inicial, somando receitas e subtraindo despesas dos meses seguintes.</p></div>'
+   +'<div class="card"><h2>Backup dos dados</h2><p class="hint">Os dados ficam só neste aparelho. Faça backup todo mês. O app instalado na tela de início e o Safari guardam dados separados: para passar de um para o outro, use exportar e importar.</p>'
+   +'<div class="row"><button class="btn" onclick="shareBackup()">Enviar backup</button><button class="btn ghost" onclick="exportar()">Baixar backup</button><button class="btn ghost" onclick="$(\'#imp\').click()">Importar backup</button></div>'
+   +'<input id="imp" type="file" accept="application/json,.json" style="display:none" onchange="importar(this)"></div>'
+   +'<div class="card"><h2>Zona de risco</h2><button class="btn red" onclick="zerar()">Apagar todos os dados</button></div>';
+}
+
+/* ---------- Ações ---------- */
+function payP(id){const u=S.unidades.find(x=>x.id===id);(S.pagamentos[S.mes]=S.pagamentos[S.mes]||{})[id]={valor:u.taxa,data:defData(S.mes)};save();render()}
+function undoP(id){if(!confirm('Desfazer o pagamento?'))return;delete S.pagamentos[S.mes][id];save();render()}
+function editP(id){
+  const p=S.pagamentos[S.mes][id],u=S.unidades.find(x=>x.id===id);
+  form('Pagamento - '+u.nome,[{k:'valor',l:'Valor pago (R$)',t:'number',v:p.valor},{k:'data',l:'Data',t:'date',v:p.data}],o=>{
+    if(!(num(o.valor)>0)||!o.data){alert('Informe valor e data.');return false}
+    S.pagamentos[S.mes][id]={valor:num(o.valor),data:o.data};save();render();
+  });
+}
+function addL(tipo){
+  form(tipo==='despesa'?'Nova despesa':'Nova receita',[
+    {k:'desc',l:'Descrição',v:''},
+    {k:'cat',l:'Categoria',v:'',list:'cats'},
+    {k:'valor',l:'Valor (R$)',t:'number',v:''},
+    {k:'data',l:'Data',t:'date',v:defData(S.mes)}],o=>{
+    if(!o.desc.trim()||!(num(o.valor)>0)||!o.data){alert('Informe descrição, valor e data.');return false}
+    S.lancamentos.push({id:uid(),tipo,desc:o.desc.trim(),cat:o.cat.trim(),valor:num(o.valor),data:o.data,mes:o.data.slice(0,7)});
+    if(o.data.slice(0,7)!==S.mes)S.mes=o.data.slice(0,7);
+    save();render();
+  });
+}
+function editL(id){
+  const l=S.lancamentos.find(x=>x.id===id);
+  form('Editar lançamento',[
+    {k:'desc',l:'Descrição',v:l.desc},
+    {k:'cat',l:'Categoria',v:l.cat,list:'cats'},
+    {k:'valor',l:'Valor (R$)',t:'number',v:l.valor},
+    {k:'data',l:'Data',t:'date',v:l.data}],o=>{
+    if(!o.desc.trim()||!(num(o.valor)>0)||!o.data){alert('Informe descrição, valor e data.');return false}
+    Object.assign(l,{desc:o.desc.trim(),cat:o.cat.trim(),valor:num(o.valor),data:o.data,mes:o.data.slice(0,7)});
+    S.mes=l.mes;save();render();
+  });
+}
+function delL(id){if(!confirm('Excluir este lançamento?'))return;S.lancamentos=S.lancamentos.filter(x=>x.id!==id);save();render()}
+function addU(){
+  form('Nova unidade',[{k:'nome',l:'Unidade (ex.: Apto 101)',v:''},{k:'morador',l:'Morador (opcional)',v:''},{k:'taxa',l:'Taxa mensal (R$)',t:'number',v:''}],o=>{
+    if(!o.nome.trim()||!(num(o.taxa)>0)){alert('Informe unidade e taxa.');return false}
+    S.unidades.push({id:uid(),nome:o.nome.trim(),morador:o.morador.trim(),taxa:num(o.taxa)});save();render();
+  });
+}
+function addLote(){
+  form('Várias unidades',[{k:'pre',l:'Prefixo',v:'Apto'},{k:'ini',l:'Número inicial',t:'number',v:'101'},{k:'qtd',l:'Quantidade',t:'number',v:'4'},{k:'taxa',l:'Taxa mensal (R$)',t:'number',v:''}],o=>{
+    const q=Math.floor(+o.qtd),i=Math.floor(+o.ini);
+    if(!(q>0&&q<=200)||!(num(o.taxa)>0)){alert('Informe quantidade (até 200) e taxa.');return false}
+    for(let k=0;k<q;k++)S.unidades.push({id:uid(),nome:(o.pre.trim()+' '+(i+k)).trim(),morador:'',taxa:num(o.taxa)});
+    save();render();
+  },'Cria unidades numeradas em sequência. Depois você edita nomes e moradores.');
+}
+function editU(id){
+  const u=S.unidades.find(x=>x.id===id);
+  form('Editar unidade',[{k:'nome',l:'Unidade',v:u.nome},{k:'morador',l:'Morador',v:u.morador},{k:'taxa',l:'Taxa mensal (R$)',t:'number',v:u.taxa}],o=>{
+    if(!o.nome.trim()||!(num(o.taxa)>0)){alert('Informe unidade e taxa.');return false}
+    Object.assign(u,{nome:o.nome.trim(),morador:o.morador.trim(),taxa:num(o.taxa)});save();render();
+  },'Alterar a taxa não muda pagamentos já registrados.');
+}
+function delU(id){
+  if(!confirm('Excluir a unidade e os pagamentos registrados dela?'))return;
+  S.unidades=S.unidades.filter(x=>x.id!==id);
+  Object.keys(S.pagamentos).forEach(m=>{delete S.pagamentos[m][id]});
+  save();render();
+}
+function editC(){
+  form('Dados do condomínio',[
+    {k:'nome',l:'Nome do condomínio',v:S.cond.nome},
+    {k:'inicio',l:'Mês inicial do controle',t:'month',v:S.cond.inicio},
+    {k:'saldo',l:'Saldo em caixa no início do mês inicial (R$)',t:'number',v:S.cond.saldoInicial},
+    {k:'pix',l:'Chave Pix (opcional)',v:S.cond.pix}],o=>{
+    if(!o.nome.trim()||!/^\d{4}-\d{2}$/.test(o.inicio)){alert('Informe nome e mês inicial.');return false}
+    S.cond={nome:o.nome.trim(),inicio:o.inicio,saldoInicial:num(o.saldo),pix:o.pix.trim()};save();render();
+  });
+}
+function exportar(){
+  const b=new Blob([JSON.stringify(S,null,1)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='condo-backup-'+hojeStr()+'.json';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+}
+async function shareBackup(){
+  try{
+    const f=new File([JSON.stringify(S,null,1)],'condo-backup-'+hojeStr()+'.json',{type:'application/json'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}
+  }catch(e){if(e&&e.name==='AbortError')return}
+  exportar();
+}
+function importar(inp){
+  const f=inp.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    try{
+      const d=JSON.parse(rd.result);
+      if(!d.cond||!Array.isArray(d.unidades)||!d.pagamentos||!Array.isArray(d.lancamentos))throw new Error('x');
+      if(!confirm('Substituir todos os dados atuais por este backup?'))return;
+      S=d;S.mes=S.mes||hojeMes();save();render();toast('Backup importado');
+    }catch(e){alert('Arquivo de backup inválido.')}
+    inp.value='';
+  };
+  rd.readAsText(f);
+}
+function zerar(){
+  if(!confirm('Apagar TODOS os dados deste aparelho?'))return;
+  if(!confirm('Tem certeza? Isso não pode ser desfeito.'))return;
+  localStorage.removeItem(KEY);S=load();render();
+}
+function nav(n){S.mes=addMes(S.mes,n);save();render()}
+function go(t){tab=t;render();window.scrollTo(0,0)}
+function render(){
+  $('#nome').textContent=S.cond.nome;
+  $('#mesLabel').textContent=labelMes(S.mes);
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
+  $('#view').innerHTML=({resumo,pagamentos,lanc,unidades,config})[tab]();
+}
+
+/* ---------- PWA: ícone, manifesto e service worker ---------- */
+(function(){
+  const c=document.createElement('canvas');c.width=c.height=512;
+  const x=c.getContext('2d');
+  x.fillStyle='#0f766e';x.fillRect(0,0,512,512);
+  x.fillStyle='#fff';x.fillRect(136,110,240,300);
+  x.fillStyle='#0f766e';
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++)x.fillRect(166+j*70,140+i*60,40,36);
+  x.fillRect(236,350,40,60);
+  const url=c.toDataURL('image/png');
+  const a=document.createElement('link');a.rel='apple-touch-icon';a.href=url;document.head.appendChild(a);
+  const b=document.createElement('link');b.rel='icon';b.href=url;document.head.appendChild(b);
+  if(location.protocol.indexOf('http')===0){
+    const man={name:'Condo - Prestação de Contas',short_name:'Condo',display:'standalone',background_color:'#f3f5f7',theme_color:'#0f766e',start_url:location.origin+location.pathname,scope:location.origin+location.pathname.replace(/[^/]*$/,''),icons:[{src:url,sizes:'512x512',type:'image/png',purpose:'any'}]};
+    const m=document.createElement('link');m.rel='manifest';m.href=URL.createObjectURL(new Blob([JSON.stringify(man)],{type:'application/manifest+json'}));document.head.appendChild(m);
+    if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+  }
+})();
+render();
+</script>
+</body>
+</html>
