@@ -51,6 +51,8 @@ dialog input,dialog select{width:100%;font-size:16px;padding:10px;border:1px sol
 #toast.on{opacity:.92}
 .ban{background:#fef3c7;color:#92400e;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px}
 .ban .btn{white-space:nowrap}
+.ban.av{background:#fee2e2;color:#991b1b;flex-direction:column;align-items:stretch;gap:4px}
+.tag.g{background:#dcfce7;color:#166534}
 .printonly{display:none}
 @media print{
  nav,.noprint,.mes button{display:none!important}
@@ -66,11 +68,12 @@ dialog input,dialog select{width:100%;font-size:16px;padding:10px;border:1px sol
   <h1 id="nome">Condomínio</h1>
   <div class="mes"><button onclick="nav(-1)" aria-label="Mês anterior">‹</button><b id="mesLabel"></b><button onclick="nav(1)" aria-label="Próximo mês">›</button></div>
 </header>
+<div id="av"></div>
 <div id="bk"></div>
 <main id="view"></main>
 <nav>
   <button data-t="resumo" onclick="go('resumo')"><span>📊</span>Resumo</button>
-  <button data-t="pagamentos" onclick="go('pagamentos')"><span>💰</span>Taxas</button>
+  <button data-t="pagamentos" onclick="go('pagamentos')"><span>💰</span>Condomínio</button>
   <button data-t="lanc" onclick="go('lanc')"><span>🧾</span>Lançamentos</button>
   <button data-t="unidades" onclick="go('unidades')"><span>🏢</span>Unidades</button>
   <button data-t="config" onclick="go('config')"><span>⚙️</span>Config.</button>
@@ -97,10 +100,18 @@ function dBR(d){return d?d.slice(8,10)+'/'+d.slice(5,7):''}
 function defData(m){return hojeMes()===m?hojeStr():m+'-10'}
 
 function seed(){return [['101','Walter'],['102','Cristie'],['201','Air'],['202','Anderson']].map(a=>({id:uid(),nome:'Apto '+a[0],morador:a[1],taxa:0}))}
-function fixasPad(){return [{id:'agua',nome:'Água',valor:0},{id:'luz',nome:'Luz',valor:0},{id:'escadas',nome:'Escadas',valor:300}]}
+function fixasPad(){return [{id:'agua',nome:'Água',valor:0,dia:12,util:false},{id:'luz',nome:'Luz',valor:0,dia:15,util:false},{id:'escadas',nome:'Escadas',valor:300,dia:0,util:true}]}
 function migra(s){
   s.cond.modo=s.cond.modo||'rateio';
   if(!s.cond.fixas)s.cond.fixas=fixasPad();
+  if(!s.cond.v6){
+    s.cond.v6=true;
+    s.cond.fixas.forEach(f=>{
+      if(f.id==='agua'&&!(+f.dia>0)){f.dia=12;f.util=false}
+      if(f.id==='luz'&&!(+f.dia>0)){f.dia=15;f.util=false}
+      if(f.id==='escadas'&&!(+f.dia>0)){f.util=true}
+    });
+  }
   s.pagamentos=s.pagamentos||{};s.lancamentos=s.lancamentos||[];s.mes=s.mes||hojeMes();
   if(!s.unidades.length&&!s.semeado){s.unidades=seed();s.semeado=true}
   return s;
@@ -116,6 +127,21 @@ let incComp=false;
 function save(d){if(d!==false)S.dirty=true;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Não foi possível salvar os dados neste aparelho.')}}
 
 function lancs(m,tipo){return S.lancamentos.filter(l=>l.mes===m&&l.tipo===tipo).sort((a,b)=>(a.data||'').localeCompare(b.data||''))}
+function vencDe(l){return l.venc||l.data||''}
+function deb(l){return vencDe(l)<=hojeStr()}
+function dias(d){const a=d.split('-').map(Number),h=hojeStr().split('-').map(Number);return Math.round((new Date(a[0],a[1]-1,a[2])-new Date(h[0],h[1]-1,h[2]))/864e5)}
+function proximas(){return S.lancamentos.filter(l=>{if(l.tipo!=='despesa'||!vencDe(l))return false;const n=dias(vencDe(l));return n>=0&&n<=5}).sort((a,b)=>vencDe(a).localeCompare(vencDe(b)))}
+function avisosHtml(){
+  const L=proximas();if(!L.length)return '';
+  return '<div class="ban av noprint"><b>⚠️ Contas vencendo em até 5 dias</b>'+L.map(l=>{const n=dias(vencDe(l));return '<div>• '+esc(l.desc)+' - '+fmt(l.valor)+' - '+(n===0?'vence hoje':n===1?'vence amanhã':'vence em '+n+' dias')+' ('+dBR(vencDe(l))+')</div>'}).join('')+'<div><button class="btn sm" onclick="verAviso()">Ver lançamentos</button></div></div>';
+}
+function verAviso(){const L=proximas();if(L.length){S.mes=L[0].mes;save(false)}go('lanc')}
+function stDesp(l){
+  if(l.tipo!=='despesa')return '';
+  if(deb(l))return '<span class="tag g">debitada</span>';
+  const n=dias(vencDe(l));
+  return '<span class="tag">'+(n===1?'vence amanhã':'vence em '+n+' dias')+'</span>';
+}
 function cota(u,m){if(S.cond.modo==='fixa')return r2(u.taxa);const n=S.unidades.length||1;return r2(sum(lancs(m,'despesa'))/n)}
 function calc(m){
   const pg=S.pagamentos[m]||{};
@@ -123,9 +149,9 @@ function calc(m){
   const pend=S.unidades.filter(u=>!pg[u.id]);
   const taxas=r2(pagas.reduce((s,u)=>s+(+pg[u.id].valor||0),0));
   const outras=sum(lancs(m,'receita'));
-  const desp=sum(lancs(m,'despesa'));
+  const todas=lancs(m,'despesa'),desp=sum(todas.filter(deb)),aven=sum(todas.filter(l=>!deb(l))),total=sum(todas);
   const esperado=r2(S.unidades.reduce((s,u)=>s+cota(u,m),0));
-  return {pagas,pend,taxas,outras,desp,esperado};
+  return {pagas,pend,taxas,outras,desp,aven,total,esperado};
 }
 function saldoAnt(m){
   let s=+S.cond.saldoInicial||0,c=S.cond.inicio||m,g=0;
@@ -135,6 +161,31 @@ function saldoAnt(m){
 
 /* ---------- Texto para WhatsApp ---------- */
 function texto(){
+  const m=S.mes,r=calc(m),sa=saldoAnt(m),atual=r2(sa+r.taxas+r.outras-r.desp),prev=r2(atual-r.aven);
+  const ds=lancs(m,'despesa'),rs=lancs(m,'receita');
+  const L=[];
+  L.push('*PRESTAÇÃO DE CONTAS*');
+  L.push('*'+S.cond.nome+'* - '+labelMes(m));
+  L.push('');
+  L.push('Saldo anterior: '+fmt(sa));
+  L.push('(+) Condomínio: '+fmt(r.taxas)+' ('+r.pagas.length+'/'+S.unidades.length+' unidades)');
+  if(r.outras)L.push('(+) Outras receitas: '+fmt(r.outras));
+  L.push('(-) Despesas vencidas: '+fmt(r.desp));
+  L.push('*Saldo atual: '+fmt(atual)+'*');
+  if(r.aven>0){L.push('A vencer: '+fmt(r.aven));L.push('Saldo previsto após os vencimentos: '+fmt(prev))}
+  if(S.cond.modo!=='fixa'&&S.unidades.length)L.push('Cota por unidade (despesas ÷ '+S.unidades.length+'): '+fmt(cota(S.unidades[0],m)));
+  if(rs.length){L.push('');L.push('*Outras receitas*');rs.forEach(l=>L.push('• '+l.desc+': '+fmt(l.valor)+' ('+dBR(l.data)+')'))}
+  L.push('');L.push('*Despesas do mês*');
+  if(ds.length){
+    ds.forEach(l=>L.push('• '+l.desc+': '+fmt(l.valor)+' - venc. '+dBR(vencDe(l))+' - '+(deb(l)?'debitada':'a vencer')+(l.quem?' - reg. por '+quemTxt(l.quem):'')+(l.foto&&FOT[l.foto]?' 📷':'')));
+    L.push('*Total das despesas: '+fmt(r.total)+'*');
+    if(fotosMes().length)L.push('📷 = foto da conta enviada em seguida');
+  }else L.push('Nenhuma despesa lançada neste mês.');
+  if(incPend&&S.unidades.length){L.push('');L.push('*Pagamento do condomínio*');const pg=S.pagamentos[m]||{};S.unidades.forEach(u=>{const p=pg[u.id];L.push('• '+u.nome+(u.morador?' ('+u.morador+')':'')+': '+(p?'pago '+fmt(p.valor)+' em '+dFull(p.data):'em aberto'))})}
+  if(S.cond.pix){L.push('');L.push('Pix para pagamento do condomínio: '+S.cond.pix)}
+  return L.join('\n');
+}
+function textoOld(){
   const m=S.mes,r=calc(m),sa=saldoAnt(m),fim=r2(sa+r.taxas+r.outras-r.desp);
   const ds=lancs(m,'despesa'),rs=lancs(m,'receita');
   const L=[];
@@ -150,7 +201,7 @@ function texto(){
   if(rs.length){L.push('');L.push('*Outras receitas*');rs.forEach(l=>L.push('• '+l.desc+' - '+fmt(l.valor)+' ('+dBR(l.data)+')'))}
   if(ds.length){
     L.push('');L.push('*Despesas*');
-    ds.forEach(l=>L.push('• '+l.desc+(l.cat&&l.cat!==l.desc?' ['+l.cat+']':'')+' - '+fmt(l.valor)+' ('+dBR(l.data)+')'+(l.quem?' - '+quemTxt(l.quem):'')+(l.foto&&FOT[l.foto]?' 📷':'')));
+    ds.forEach(l=>L.push('• '+l.desc+(l.cat&&l.cat!==l.desc?' ['+l.cat+']':'')+' - '+fmt(l.valor)+' ('+dBR(l.data)+')'+(l.quem?' - reg. por '+quemTxt(l.quem):'')+(l.foto&&FOT[l.foto]?' 📷':'')));
     L.push('Total: '+fmt(r.desp));
     if(fotosMes().length)L.push('📷 = foto da conta enviada em seguida');
   }
@@ -158,7 +209,7 @@ function texto(){
   if(S.cond.pix){L.push('');L.push('Pix para pagamento da taxa: '+S.cond.pix)}
   return L.join('\n');
 }
-function wpp(){window.open('https://wa.me/?text='+encodeURIComponent(texto()),'_blank')}
+function wpp(){const u='https://wa.me/?text='+encodeURIComponent(texto());const w=window.open(u,'_blank');if(!w)location.href=u}
 async function shr(){
   const t=texto();
   if(navigator.share){try{await navigator.share({text:t});return}catch(e){if(e&&e.name==='AbortError')return}}
@@ -184,8 +235,24 @@ function bkpObj(){return Object.assign({},S,{fotos:FOT})}
 function dFull(d){return d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):''}
 function quemTxt(id){const u=S.unidades.find(x=>x.id===id);return u?u.nome+(u.morador?' ('+u.morador+')':''):''}
 function unOpts(){return [['','(não informar)']].concat(S.unidades.map(u=>[u.id,u.nome+(u.morador?' - '+u.morador:'')]))}
-function extraDesp(l){return [{k:'quem',l:'Lançado por (unidade/nome)',t:'select',o:unOpts(),v:l.quem||''},{k:'foto',l:'Foto da conta (opcional)',t:'foto',v:l.foto||''}]}
-function legDesp(desc,valor,data,quem){return desc+' - '+fmt(valor)+' - '+dFull(data)+(quem?' - '+quemTxt(quem):'')}
+function extraDesp(l){return [{k:'quem',l:'Registrado por (quem lançou)',t:'select',o:unOpts(),v:l.quem||''},{k:'foto',l:'Foto da conta (opcional)',t:'foto',v:l.foto||''}]}
+function vencF(l,tipo){return tipo==='despesa'?[{k:'venc',l:'Vencimento (a despesa só sai do saldo nessa data)',t:'date',v:l.venc||l.data||defData(S.mes)}]:[]}
+function diaOk(v){const n=Math.floor(+v);return n>=1&&n<=31?n:0}
+const FERIADOS=['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'];
+function primeiroUtil(m){
+  const p=m.split('-').map(Number);
+  for(let d=1;d<=10;d++){
+    const dt=new Date(p[0],p[1]-1,d),w=dt.getDay(),k=pad(p[1])+'-'+pad(d);
+    if(w!==0&&w!==6&&FERIADOS.indexOf(k)<0)return m+'-'+pad(d);
+  }
+  return m+'-01';
+}
+function vencPad(f,m){
+  if(f.util)return primeiroUtil(m);
+  if(+f.dia>0){const p=m.split('-').map(Number),ult=new Date(p[0],p[1],0).getDate();return m+'-'+pad(Math.min(+f.dia,ult))}
+  return defData(m);
+}
+function legDesp(desc,valor,data,quem,venc){return desc+' - '+fmt(valor)+' - '+dFull(data)+(venc&&venc!==data?' - venc. '+dFull(venc):'')+(quem?' - registrado por '+quemTxt(quem):'')}
 function legPag(id,valor,data){return 'Comprovante - '+quemTxt(id)+' - '+fmt(valor)+' - pago em '+dFull(data)}
 function slug(s){return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').toLowerCase()||'foto'}
 function lerImg(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file);const i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('img'))};i.src=u})}
@@ -257,6 +324,32 @@ const num=v=>r2(String(v).replace(',','.'));
 
 /* ---------- Telas ---------- */
 function resumo(){
+  const m=S.mes,r=calc(m),sa=saldoAnt(m),atual=r2(sa+r.taxas+r.outras-r.desp),prev=r2(atual-r.aven);
+  const ds=lancs(m,'despesa'),rs=lancs(m,'receita');
+  const kv=(a,b,c)=>'<div class="kv"><span>'+a+'</span><b'+(c?' class="'+c+'"':'')+'>'+b+'</b></div>';
+  let h='';
+  if(!S.unidades.length)h+='<div class="card"><h2>Bem-vindo!</h2><p>Para começar: 1) em <b>Config.</b>, informe o nome do condomínio, o saldo inicial e o mês inicial; 2) em <b>Unidades</b>, cadastre os apartamentos; 3) em <b>Condomínio</b> e <b>Lançamentos</b>, registre pagamentos e despesas.</p></div>';
+  h+='<div class="card"><h2>Prestação de contas - '+labelMes(m)+'</h2>'
+   +kv('Saldo anterior',fmt(sa))
+   +kv('(+) Condomínio ('+r.pagas.length+'/'+S.unidades.length+' unidades)',fmt(r.taxas),'ok')
+   +(r.outras?kv('(+) Outras receitas',fmt(r.outras),'ok'):'')
+   +'<div style="margin:12px 0 2px;font-weight:600">Despesas do mês</div>'
+   +(ds.length?ds.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>venc. '+dBR(vencDe(l))+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small>'+stDesp(l)+'</div><b class="no">'+fmt(l.valor)+'</b></div>').join('')+kv('Total das despesas',fmt(r.total)):'<p class="hint">Nenhuma despesa lançada neste mês.</p>')
+   +kv('(-) Debitadas até hoje (vencidas)',fmt(r.desp),'no')
+   +'<div class="kv"><span>Saldo atual</span><span class="big">'+fmt(atual)+'</span></div>'
+   +(r.aven>0?kv('A vencer (ainda não debitado)',fmt(r.aven))+kv('Saldo previsto após vencimentos',fmt(prev)):'')
+   +(S.cond.modo!=='fixa'&&S.unidades.length?kv('Cota por unidade',fmt(cota(S.unidades[0],m))):'')+'</div>';
+  h+='<div class="row noprint" style="margin:0 0 12px"><button class="btn wa" onclick="wpp()">Enviar texto no WhatsApp</button><button class="btn wa" onclick="enviaFotos()">Enviar fotos ('+fotosMes().length+')</button></div>';
+  if(rs.length)h+='<div class="card"><h2>Outras receitas</h2>'+rs.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+'</small></div><b>'+fmt(l.valor)+'</b></div>').join('')+'</div>';
+  h+='<div class="card noprint"><h2>Prévia da mensagem</h2>'
+   +'<label class="hint"><input type="checkbox" '+(incPend?'checked':'')+' onchange="incPend=this.checked;render()"> Incluir situação de pagamento por unidade</label>'
+   +'<label class="hint" style="display:block"><input type="checkbox" '+(incComp?'checked':'')+' onchange="incComp=this.checked;render()"> Incluir comprovantes de pagamento nas fotos</label>'
+   +'<p class="hint">Envie primeiro o texto e depois as fotos. Cada foto leva uma faixa verde com descrição, valor, vencimento e unidade.</p>'
+   +'<pre style="margin-top:10px">'+esc(texto())+'</pre>'
+   +'<div class="row"><button class="btn" onclick="shr()">Compartilhar</button><button class="btn ghost" onclick="copiar()">Copiar texto</button><button class="btn ghost" onclick="window.print()">PDF / Imprimir</button></div></div>';
+  return h;
+}
+function resumoOld(){
   const m=S.mes,r=calc(m),sa=saldoAnt(m),fim=r2(sa+r.taxas+r.outras-r.desp);
   const ds=lancs(m,'despesa'),rs=lancs(m,'receita');
   let h='';
@@ -267,6 +360,7 @@ function resumo(){
    +(r.outras?'<div class="kv"><span>(+) Outras receitas</span><b class="ok">'+fmt(r.outras)+'</b></div>':'')
    +'<div class="kv"><span>(-) Despesas</span><b class="no">'+fmt(r.desp)+'</b></div>'
    +'<div class="kv"><span>Saldo final</span><span class="big">'+fmt(fim)+'</span></div>'+(S.cond.modo!=='fixa'&&S.unidades.length?'<div class="kv"><span>Cota por unidade</span><b>'+fmt(cota(S.unidades[0],m))+'</b></div>':'')+'</div>';
+  h+='<div class="row noprint" style="margin:0 0 12px"><button class="btn wa" onclick="wpp()">Enviar texto no WhatsApp</button><button class="btn wa" onclick="enviaFotos()">Enviar fotos ('+fotosMes().length+')</button></div>';
   if(rs.length)h+='<div class="card"><h2>Outras receitas</h2>'+rs.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+'</small></div><b>'+fmt(l.valor)+'</b></div>').join('')+'</div>';
   h+='<div class="card"><h2>Despesas</h2>'+(ds.length?ds.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+'</small></div><b>'+fmt(l.valor)+'</b></div>').join('')+'<div class="kv"><span>Total</span><b>'+fmt(r.desp)+'</b></div>':'<p class="hint">Nenhuma despesa lançada neste mês.</p>')+'</div>';
   h+='<div class="card noprint"><h2>Enviar para o grupo</h2>'
@@ -280,7 +374,7 @@ function resumo(){
 function pagamentos(){
   const m=S.mes,r=calc(m),pg=S.pagamentos[m]||{};
   if(!S.unidades.length)return '<div class="card"><p>Cadastre as unidades primeiro (aba Unidades).</p></div>';
-  return '<div class="card"><h2>Taxas de '+labelMes(m)+'</h2>'
+  return '<div class="card"><h2>Condomínio de '+labelMes(m)+'</h2>'
    +'<div class="kv"><span>Esperado</span><b>'+fmt(r.esperado)+'</b></div>'
    +'<div class="kv"><span>Recebido</span><b class="ok">'+fmt(r.taxas)+'</b></div>'
    +'<div class="kv"><span>Em aberto ('+r.pend.length+')</span><b class="no">'+fmt(r2(r.esperado-r.taxas))+'</b></div></div>'
@@ -295,10 +389,23 @@ function fixasHtml(){
   if(!fx.length)return '';
   return '<div class="card"><h2>Despesas fixas de '+labelMes(m)+'</h2>'+fx.map(f=>{
     const l=S.lancamentos.find(x=>x.mes===m&&x.fixa===f.id);
-    return '<div class="item"><div><b>'+esc(f.nome)+'</b><small>'+(l?'Lançada em '+dBR(l.data):(+f.valor>0?'Valor fixo '+fmt(f.valor):'Informe o valor quando a conta chegar'))+'</small></div><div style="text-align:right">'+(l?'<b class="no">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'</div>':'<button class="btn sm" onclick="lancFixa(\''+f.id+'\')">'+(+f.valor>0?'Lançar '+fmt(f.valor):'Informar valor')+'</button>')+'</div></div>';
+    return '<div class="item"><div><b>'+esc(f.nome)+'</b><small>'+(l?'Lançada em '+dBR(l.data)+' · venc. '+dBR(vencDe(l)):(+f.valor>0?'Valor fixo '+fmt(f.valor):'Informe o valor quando a conta chegar')+' · vence '+dBR(vencPad(f,m)))+'</small></div><div style="text-align:right">'+(l?'<b class="no">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'</div>':'<button class="btn sm" onclick="lancFixa(\''+f.id+'\')">'+(+f.valor>0?'Lançar '+fmt(f.valor):'Informar valor')+'</button>')+'</div></div>';
   }).join('')+'</div>';
 }
 function lancFixa(id){
+  const f=S.cond.fixas.find(x=>x.id===id),m=S.mes;
+  form(f.nome+' - '+labelMes(m),[
+    {k:'valor',l:'Valor da conta (R$)',t:'number',v:+f.valor>0?f.valor:''},
+    {k:'data',l:'Data do lançamento',t:'date',v:defData(m)},
+    {k:'venc',l:'Vencimento (a despesa só sai do saldo nessa data)',t:'date',v:vencPad(f,m)}].concat(extraDesp({})),async o=>{
+    if(!(num(o.valor)>0)||!o.data){alert('Informe valor e data.');return false}
+    const d=o.data.slice(0,7)===m?o.data:defData(m);
+    const l={id:uid(),tipo:'despesa',desc:f.nome,cat:f.nome,valor:num(o.valor),data:d,mes:m,fixa:f.id,quem:o.quem||'',venc:o.venc||d,foto:''};
+    if(!(await salvaFoto(l,o,legDesp(l.desc,l.valor,l.data,l.quem,l.venc))))return false;
+    S.lancamentos.push(l);save();render();
+  });
+}
+function lancFixaOld(id){
   const f=S.cond.fixas.find(x=>x.id===id),m=S.mes;
   const add=async(v,d,o)=>{
     const l={id:uid(),tipo:'despesa',desc:f.nome,cat:f.nome,valor:v,data:d,mes:m,fixa:f.id,quem:(o&&o.quem)||'',foto:''};
@@ -311,11 +418,16 @@ function lancFixa(id){
     return add(num(o.valor),o.data.slice(0,7)===m?o.data:defData(m),o);
   });
 }
-function lanc(){return fixasHtml()+lanc0()}
+function lanc(){return fixasHtml()+lanc1()}
+function lanc1(){
+  const m=S.mes,all=S.lancamentos.filter(l=>l.mes===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''));
+  return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addL(\'despesa\')">+ Despesa</button><button class="btn ghost" onclick="addL(\'receita\')">+ Outra receita</button></div>'
+   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat&&l.cat!==l.desc?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa · venc. '+dBR(vencDe(l)):'receita')+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small>'+stDesp(l)+'</div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
+}
 function lanc0(){
   const m=S.mes,all=S.lancamentos.filter(l=>l.mes===m).sort((a,b)=>(a.data||'').localeCompare(b.data||''));
   return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addL(\'despesa\')">+ Despesa</button><button class="btn ghost" onclick="addL(\'receita\')">+ Outra receita</button></div>'
-   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa':'receita')+(l.quem?' · '+esc(quemTxt(l.quem)):'')+'</small></div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
+   +'<div class="card"><h2>Lançamentos de '+labelMes(m)+'</h2>'+(all.length?all.map(l=>'<div class="item"><div>'+esc(l.desc)+'<small>'+dBR(l.data)+(l.cat?' · '+esc(l.cat):'')+' · '+(l.tipo==='despesa'?'despesa':'receita')+(l.quem?' · reg. por '+esc(quemTxt(l.quem)):'')+'</small></div><div style="text-align:right"><b class="'+(l.tipo==='despesa'?'no':'ok')+'">'+fmt(l.valor)+'</b><div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn ghost sm" onclick="editL(\''+l.id+'\')">Editar</button>'+fotoBtn(l.foto)+'<button class="btn red sm" onclick="delL(\''+l.id+'\')">Excluir</button></div></div></div>').join(''):'<p class="hint">Nada lançado neste mês.</p>')+'</div>';
 }
 function unidades(){
   return '<div class="row" style="margin:0 0 12px"><button class="btn" onclick="addU()">+ Unidade</button><button class="btn ghost" onclick="addLote()">+ Várias de uma vez</button></div>'
@@ -360,10 +472,10 @@ function addL(tipo){
     {k:'desc',l:'Descrição',v:''},
     {k:'cat',l:'Categoria',v:'',list:'cats'},
     {k:'valor',l:'Valor (R$)',t:'number',v:''},
-    {k:'data',l:'Data',t:'date',v:defData(S.mes)}].concat(extraDesp({})),async o=>{
+    {k:'data',l:'Data',t:'date',v:defData(S.mes)}].concat(vencF({},tipo),extraDesp({})),async o=>{
     if(!o.desc.trim()||!(num(o.valor)>0)||!o.data){alert('Informe descrição, valor e data.');return false}
-    const l={id:uid(),tipo,desc:o.desc.trim(),cat:o.cat.trim(),valor:num(o.valor),data:o.data,mes:o.data.slice(0,7),quem:o.quem||'',foto:''};
-    if(!(await salvaFoto(l,o,legDesp(l.desc,l.valor,l.data,l.quem))))return false;
+    const l={id:uid(),tipo,desc:o.desc.trim(),cat:o.cat.trim(),valor:num(o.valor),data:o.data,mes:o.data.slice(0,7),quem:o.quem||'',venc:tipo==='despesa'?(o.venc||o.data):'',foto:''};
+    if(!(await salvaFoto(l,o,legDesp(l.desc,l.valor,l.data,l.quem,l.venc))))return false;
     S.lancamentos.push(l);
     if(l.mes!==S.mes)S.mes=l.mes;
     save();render();
@@ -375,10 +487,10 @@ function editL(id){
     {k:'desc',l:'Descrição',v:l.desc},
     {k:'cat',l:'Categoria',v:l.cat,list:'cats'},
     {k:'valor',l:'Valor (R$)',t:'number',v:l.valor},
-    {k:'data',l:'Data',t:'date',v:l.data}].concat(extraDesp(l)),async o=>{
+    {k:'data',l:'Data',t:'date',v:l.data}].concat(vencF(l,l.tipo),extraDesp(l)),async o=>{
     if(!o.desc.trim()||!(num(o.valor)>0)||!o.data){alert('Informe descrição, valor e data.');return false}
-    const n=Object.assign({},l,{desc:o.desc.trim(),cat:o.cat.trim(),valor:num(o.valor),data:o.data,mes:o.data.slice(0,7),quem:o.quem||''});
-    if(!(await salvaFoto(n,o,legDesp(n.desc,n.valor,n.data,n.quem))))return false;
+    const n=Object.assign({},l,{desc:o.desc.trim(),cat:o.cat.trim(),valor:num(o.valor),data:o.data,mes:o.data.slice(0,7),quem:o.quem||'',venc:l.tipo==='despesa'?(o.venc||o.data):''});
+    if(!(await salvaFoto(n,o,legDesp(n.desc,n.valor,n.data,n.quem,n.venc))))return false;
     Object.assign(l,n);
     S.mes=l.mes;save();render();
   });
@@ -418,7 +530,7 @@ function editC(){
     {k:'saldo',l:'Saldo em caixa no início do mês inicial (R$)',t:'number',v:S.cond.saldoInicial},
     {k:'pix',l:'Chave Pix (opcional)',v:S.cond.pix}],o=>{
     if(!o.nome.trim()||!/^\d{4}-\d{2}$/.test(o.inicio)){alert('Informe nome e mês inicial.');return false}
-    S.cond={nome:o.nome.trim(),inicio:o.inicio,saldoInicial:num(o.saldo),pix:o.pix.trim()};save();render();
+    Object.assign(S.cond,{nome:o.nome.trim(),inicio:o.inicio,saldoInicial:num(o.saldo),pix:o.pix.trim()});save();render();
   });
 }
 function exportar(){
@@ -457,20 +569,20 @@ function zerar(){
 function fixasCfg(){
   const fx=S.cond.fixas||[],fixa=S.cond.modo==='fixa';
   return '<div class="card"><h2>Forma de cobrança</h2><div class="kv"><span>Atual</span><b>'+(fixa?'Taxa fixa por unidade':'Rateio das despesas')+'</b></div><p class="hint">'+(fixa?'Cada unidade paga a taxa cadastrada.':'A cota de cada unidade é o total de despesas do mês dividido igualmente entre as '+S.unidades.length+' unidades.')+'</p><div class="row"><button class="btn ghost sm" onclick="trocaModo()">Alternar forma</button></div></div>'
-  +'<div class="card"><h2>Despesas fixas</h2>'+fx.map(f=>'<div class="item"><div><b>'+esc(f.nome)+'</b><small>'+(+f.valor>0?'Valor fixo '+fmt(f.valor):'Valor informado a cada conta')+'</small></div><div class="row" style="margin:0"><button class="btn ghost sm" onclick="editF(\''+f.id+'\')">Editar</button><button class="btn red sm" onclick="delF(\''+f.id+'\')">Excluir</button></div></div>').join('')+'<div class="row"><button class="btn sm" onclick="addF()">+ Despesa fixa</button></div></div>';
+  +'<div class="card"><h2>Despesas fixas</h2>'+fx.map(f=>'<div class="item"><div><b>'+esc(f.nome)+'</b><small>'+(+f.valor>0?'Valor fixo '+fmt(f.valor):'Valor informado a cada conta')+(f.util?' · vence no 1º dia útil':(+f.dia>0?' · vence dia '+f.dia:''))+'</small></div><div class="row" style="margin:0"><button class="btn ghost sm" onclick="editF(\''+f.id+'\')">Editar</button><button class="btn red sm" onclick="delF(\''+f.id+'\')">Excluir</button></div></div>').join('')+'<div class="row"><button class="btn sm" onclick="addF()">+ Despesa fixa</button></div></div>';
 }
 function trocaModo(){S.cond.modo=S.cond.modo==='fixa'?'rateio':'fixa';save();render()}
 function addF(){
-  form('Nova despesa fixa',[{k:'nome',l:'Nome',v:''},{k:'valor',l:'Valor fixo (R$) - deixe vazio se varia',t:'number',v:''}],o=>{
+  form('Nova despesa fixa',[{k:'nome',l:'Nome',v:''},{k:'valor',l:'Valor fixo (R$) - deixe vazio se varia',t:'number',v:''},{k:'regra',l:'Vencimento',t:'select',o:[['dia','Dia fixo do mês'],['util','Primeiro dia útil do mês']],v:'dia'},{k:'dia',l:'Dia do vencimento (se for dia fixo)',t:'number',v:''}],o=>{
     if(!o.nome.trim()){alert('Informe o nome.');return false}
-    S.cond.fixas.push({id:uid(),nome:o.nome.trim(),valor:num(o.valor)});save();render();
+    S.cond.fixas.push({id:uid(),nome:o.nome.trim(),valor:num(o.valor),dia:diaOk(o.dia),util:o.regra==='util'});save();render();
   });
 }
 function editF(id){
   const f=S.cond.fixas.find(x=>x.id===id);
-  form('Editar despesa fixa',[{k:'nome',l:'Nome',v:f.nome},{k:'valor',l:'Valor fixo (R$) - deixe vazio se varia',t:'number',v:f.valor||''}],o=>{
+  form('Editar despesa fixa',[{k:'nome',l:'Nome',v:f.nome},{k:'valor',l:'Valor fixo (R$) - deixe vazio se varia',t:'number',v:f.valor||''},{k:'regra',l:'Vencimento',t:'select',o:[['dia','Dia fixo do mês'],['util','Primeiro dia útil do mês']],v:f.util?'util':'dia'},{k:'dia',l:'Dia do vencimento (se for dia fixo)',t:'number',v:f.dia||''}],o=>{
     if(!o.nome.trim()){alert('Informe o nome.');return false}
-    f.nome=o.nome.trim();f.valor=num(o.valor);save();render();
+    f.nome=o.nome.trim();f.valor=num(o.valor);f.dia=diaOk(o.dia);f.util=o.regra==='util';save();render();
   });
 }
 function delF(id){if(!confirm('Excluir esta despesa fixa? Lançamentos já feitos permanecem.'))return;S.cond.fixas=S.cond.fixas.filter(x=>x.id!==id);save();render()}
@@ -478,11 +590,13 @@ function markBk(){S.bkpAt=new Date().toISOString();S.dirty=false;save(false);ren
 function nav(n){S.mes=addMes(S.mes,n);save(false);render()}
 function go(t){tab=t;render();window.scrollTo(0,0)}
 function render(){
-  $('#nome').textContent=S.cond.nome;
+  $('#nome').textContent=S.cond.nome+' · v6';
+  try{$('#av').innerHTML=avisosHtml()}catch(e){$('#av').innerHTML=''}
   $('#mesLabel').textContent=labelMes(S.mes);
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
   $('#bk').innerHTML=S.dirty?'<div class="ban noprint"><span>'+(S.bkpAt?'Último backup: '+new Date(S.bkpAt).toLocaleDateString('pt-BR'):'Nenhum backup feito')+'. Há alterações sem backup.</span><button class="btn sm" onclick="shareBackup()">Salvar no Arquivos</button></div>':'';
-  $('#view').innerHTML=({resumo,pagamentos,lanc,unidades,config})[tab]();
+  try{$('#view').innerHTML=({resumo,pagamentos,lanc,unidades,config})[tab]()}
+  catch(e){$('#view').innerHTML='<div class="card"><h2>Erro ao montar a tela</h2><p class="no">'+esc(e&&e.message)+'</p><p class="hint">Tire um print desta tela e me envie.</p></div>'}
 }
 
 /* ---------- PWA: ícone, manifesto e service worker ---------- */
